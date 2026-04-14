@@ -767,6 +767,31 @@ fn build_dns(dns1: &str, dns2: &str) -> String {
     }
 }
 
+/// Extract the I1 value from the server config file content.
+/// Only scans the [Interface] section (stops at the first [Peer] block).
+fn extract_i1_from_server_config(content: &str) -> String {
+    for line in content.lines() {
+        let line = line.trim();
+        if line == "[Peer]" {
+            break;
+        }
+        if let Some(val) = line.strip_prefix("I1 =") {
+            return val.trim().to_string();
+        }
+    }
+    String::new()
+}
+
+/// Remove IPv6 entries (those containing ':') from a comma-separated AllowedIPs string.
+fn strip_ipv6_from_allowed_ips(allowed_ips: &str) -> String {
+    allowed_ips
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.contains(':'))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Build the client configuration file content.
 fn build_client_config(
     params: &ServerParams,
@@ -776,6 +801,12 @@ fn build_client_config(
     dns: &str,
     endpoint: &str,
 ) -> String {
+    let i1_line = if params.i1.is_empty() {
+        String::new()
+    } else {
+        format!("\nI1 = {}", params.i1)
+    };
+
     format!(
         "\
 [Interface]
@@ -792,8 +823,7 @@ S4 = {s4}
 H1 = {h1}
 H2 = {h2}
 H3 = {h3}
-H4 = {h4}
-I1 = {i1}
+H4 = {h4}{i1_line}
 
 [Peer]
 PublicKey = {server_pub_key}
@@ -811,7 +841,6 @@ AllowedIPs = {allowed_ips}",
         h2 = params.h2,
         h3 = params.h3,
         h4 = params.h4,
-        i1 = params.i1,
         server_pub_key = params.server_pub_key,
         allowed_ips = params.allowed_ips,
     )
@@ -902,7 +931,7 @@ pub fn create_client(
     let params_path = amneziawg_dir.join("params");
     let params_content = awg::read_file_via_sudo(&params_path)
         .map_err(|e| CreateClientError::ParamsRead(format!("failed to read params file: {e}")))?;
-    let params = parse_params(&params_content)?;
+    let mut params = parse_params(&params_content)?;
 
     debug!(nic = %params.server_awg_nic, "server params loaded");
 
@@ -1020,6 +1049,14 @@ pub fn create_client(
     let server_conf_path = amneziawg_dir.join(format!("{}.conf", params.server_awg_nic));
     let server_config = awg::read_file_via_sudo(&server_conf_path)
         .map_err(|e| CreateClientError::ParamsRead(format!("failed to read server config: {e}")))?;
+
+    // Backward compat: if I1 wasn't in the params file (written before the
+    // I1 feature was added), read it from the server config's [Interface] section.
+    if params.i1.is_empty() {
+        params.i1 = extract_i1_from_server_config(&server_config);
+    }
+    // Strip IPv6 entries (e.g. ::/0) from AllowedIPs so client configs are IPv4-only.
+    params.allowed_ips = strip_ipv6_from_allowed_ips(&params.allowed_ips);
 
     // Check for duplicate name (look for ### Client <name> marker).
     let marker = format!("### Client {name}");
@@ -1678,6 +1715,85 @@ AllowedIPs = 10.66.66.3/32,fd42:0042:0042:0000:0000:0000:0000:0003/128
         assert!(config.contains("PresharedKey = PSK_KEY="));
         assert!(config.contains("Endpoint = 1.2.3.4:51820"));
         assert!(config.contains("AllowedIPs = 0.0.0.0/0,::/0"));
+    }
+
+    #[test]
+    fn build_client_config_omits_i1_when_empty() {
+        let params = ServerParams {
+            server_pub_ip: "1.2.3.4".into(),
+            server_awg_nic: "awg0".into(),
+            server_awg_ipv4: "10.66.66.1".into(),
+            server_awg_ipv6: "fd42:42:42::1".into(),
+            server_port: "51820".into(),
+            server_pub_key: "SVR_PUB=".into(),
+            client_dns_1: "1.1.1.1".into(),
+            client_dns_2: "".into(),
+            allowed_ips: "0.0.0.0/0".into(),
+            jc: "8".into(),
+            jmin: "50".into(),
+            jmax: "1000".into(),
+            s1: "107".into(),
+            s2: "105".into(),
+            s3: "62".into(),
+            s4: "95".into(),
+            h1: "321941292".into(),
+            h2: "774489227".into(),
+            h3: "1084244185".into(),
+            h4: "1837068650".into(),
+            i1: "".into(),
+        };
+        let config = build_client_config(
+            &params,
+            "PRIV_KEY=",
+            "10.66.66.2",
+            "PSK_KEY=",
+            "1.1.1.1",
+            "1.2.3.4:51820",
+        );
+        assert!(!config.contains("I1 = "), "I1 line should be omitted when i1 is empty");
+        assert!(config.contains("H4 = 1837068650"));
+        assert!(config.contains("[Peer]"));
+    }
+
+    #[test]
+    fn strip_ipv6_from_allowed_ips_removes_ipv6() {
+        assert_eq!(strip_ipv6_from_allowed_ips("0.0.0.0/0,::/0"), "0.0.0.0/0");
+        assert_eq!(strip_ipv6_from_allowed_ips("0.0.0.0/0"), "0.0.0.0/0");
+        assert_eq!(strip_ipv6_from_allowed_ips("::/0"), "");
+        assert_eq!(
+            strip_ipv6_from_allowed_ips("10.0.0.0/8, ::/0, 192.168.0.0/16"),
+            "10.0.0.0/8,192.168.0.0/16"
+        );
+    }
+
+    #[test]
+    fn extract_i1_from_server_config_finds_value() {
+        let server_conf = "\
+[Interface]
+Address = 10.66.66.1/24
+ListenPort = 51820
+PrivateKey = PRIV=
+Jc = 8
+I1 = <r 2><b 0xdeadbeef>
+
+[Peer]
+PublicKey = CLI_PUB=
+I1 = should-not-be-seen
+";
+        assert_eq!(
+            extract_i1_from_server_config(server_conf),
+            "<r 2><b 0xdeadbeef>"
+        );
+    }
+
+    #[test]
+    fn extract_i1_from_server_config_returns_empty_when_missing() {
+        let server_conf = "\
+[Interface]
+Address = 10.66.66.1/24
+ListenPort = 51820
+";
+        assert_eq!(extract_i1_from_server_config(server_conf), "");
     }
 
     // ── IP override / resolve_client_ips tests ─────────────────────────
