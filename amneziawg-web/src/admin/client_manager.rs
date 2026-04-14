@@ -238,6 +238,7 @@ pub struct ServerParams {
     pub h2: String,
     pub h3: String,
     pub h4: String,
+    pub i1: String,
 }
 
 /// Parse params file content (KEY='VALUE' format) into [`ServerParams`].
@@ -309,6 +310,7 @@ pub fn parse_params(content: &str) -> Result<ServerParams, CreateClientError> {
         h2: get("SERVER_AWG_H2")?,
         h3: get("SERVER_AWG_H3")?,
         h4: get("SERVER_AWG_H4")?,
+        i1: get_opt("SERVER_AWG_I1"),
     };
 
     // Validate server_awg_nic: must be a safe interface name (alphanumeric,
@@ -770,7 +772,6 @@ fn build_client_config(
     params: &ServerParams,
     client_priv_key: &str,
     client_ipv4: &str,
-    client_ipv6_display: &str,
     client_psk: &str,
     dns: &str,
     endpoint: &str,
@@ -779,7 +780,7 @@ fn build_client_config(
         "\
 [Interface]
 PrivateKey = {client_priv_key}
-Address = {client_ipv4}/32,{client_ipv6_display}/128
+Address = {client_ipv4}/32
 DNS = {dns}
 Jc = {jc}
 Jmin = {jmin}
@@ -792,6 +793,7 @@ H1 = {h1}
 H2 = {h2}
 H3 = {h3}
 H4 = {h4}
+I1 = {i1}
 
 [Peer]
 PublicKey = {server_pub_key}
@@ -809,6 +811,7 @@ AllowedIPs = {allowed_ips}",
         h2 = params.h2,
         h3 = params.h3,
         h4 = params.h4,
+        i1 = params.i1,
         server_pub_key = params.server_pub_key,
         allowed_ips = params.allowed_ips,
     )
@@ -820,10 +823,9 @@ fn build_peer_block(
     client_pub_key: &str,
     client_psk: &str,
     client_ipv4: &str,
-    client_ipv6_normalized: &str,
 ) -> String {
     format!(
-        "\n### Client {name}\n[Peer]\nPublicKey = {client_pub_key}\nPresharedKey = {client_psk}\nAllowedIPs = {client_ipv4}/32,{client_ipv6_normalized}/128\n"
+        "\n### Client {name}\n[Peer]\nPublicKey = {client_pub_key}\nPresharedKey = {client_psk}\nAllowedIPs = {client_ipv4}/32\n"
     )
 }
 
@@ -1039,18 +1041,12 @@ pub fn create_client(
     let server_ipv6_normalized = normalize_ipv6(&params.server_awg_ipv6)?;
     let base_ipv6 = ipv6_prefix(&server_ipv6_normalized);
 
-    let (client_ipv4, client_ipv6_full) =
+    let (client_ipv4, _) =
         resolve_client_ips(&server_config, base_ipv4, base_ipv6, ip_override)?;
-    let client_ipv6_normalized = normalize_ipv6(&client_ipv6_full)?;
-    if client_ipv6_normalized == server_ipv6_normalized {
-        return Err(CreateClientError::IpInUse(client_ipv6_full.to_string()));
-    }
-    let client_ipv6_display = compress_ipv6(&client_ipv6_full)?;
 
     let user_specified = ip_override.ipv4_address.is_some() || ip_override.ipv6_address.is_some();
     debug!(
         ipv4 = %client_ipv4,
-        ipv6 = %client_ipv6_display,
         user_specified = user_specified,
         "resolved client IP addresses"
     );
@@ -1069,7 +1065,6 @@ pub fn create_client(
         &params,
         &priv_key,
         &client_ipv4,
-        &client_ipv6_display,
         &psk,
         &dns,
         &endpoint,
@@ -1110,7 +1105,6 @@ pub fn create_client(
         &pub_key,
         &psk,
         &client_ipv4,
-        &client_ipv6_normalized,
     );
 
     if let Err(e) = awg::append_file_via_sudo(&server_conf_path, &peer_block) {
@@ -1633,13 +1627,12 @@ AllowedIPs = 10.66.66.3/32,fd42:0042:0042:0000:0000:0000:0000:0003/128
             "PUB_KEY=",
             "PSK_KEY=",
             "10.66.66.2",
-            "fd42:0042:0042:0000:0000:0000:0000:0002",
         );
         assert!(block.contains("### Client alice"));
         assert!(block.contains("\n[Peer]\n"), "section header must start at line beginning");
         assert!(block.contains("\nPublicKey = PUB_KEY=\n"), "keys must start at line beginning");
         assert!(block.contains("\nPresharedKey = PSK_KEY=\n"));
-        assert!(block.contains("\nAllowedIPs = 10.66.66.2/32,fd42:0042:0042:0000:0000:0000:0000:0002/128\n"));
+        assert!(block.contains("\nAllowedIPs = 10.66.66.2/32\n"));
     }
 
     #[test]
@@ -1665,21 +1658,22 @@ AllowedIPs = 10.66.66.3/32,fd42:0042:0042:0000:0000:0000:0000:0003/128
             h2: "774489227".into(),
             h3: "1084244185".into(),
             h4: "1837068650".into(),
+            i1: "<r 2><b 0x8580000100010000000004796162730679616e6465780272750000010001c00c000100010000026d000457fa27d1>".into(),
         };
         let config = build_client_config(
             &params,
             "PRIV_KEY=",
             "10.66.66.2",
-            "fd42:42:42::2",
             "PSK_KEY=",
             "1.1.1.1,1.0.0.1",
             "1.2.3.4:51820",
         );
         assert!(config.contains("PrivateKey = PRIV_KEY="));
-        assert!(config.contains("Address = 10.66.66.2/32,fd42:42:42::2/128"));
+        assert!(config.contains("Address = 10.66.66.2/32"));
         assert!(config.contains("DNS = 1.1.1.1,1.0.0.1"));
         assert!(config.contains("Jc = 8"));
         assert!(config.contains("H4 = 1837068650"));
+        assert!(config.contains("I1 = "));
         assert!(config.contains("PublicKey = SVR_PUB="));
         assert!(config.contains("PresharedKey = PSK_KEY="));
         assert!(config.contains("Endpoint = 1.2.3.4:51820"));

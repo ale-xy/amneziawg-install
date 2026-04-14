@@ -283,6 +283,7 @@ SERVER_AWG_H1=$(safeQuoteParam "${SERVER_AWG_H1}")
 SERVER_AWG_H2=$(safeQuoteParam "${SERVER_AWG_H2}")
 SERVER_AWG_H3=$(safeQuoteParam "${SERVER_AWG_H3}")
 SERVER_AWG_H4=$(safeQuoteParam "${SERVER_AWG_H4}")
+SERVER_AWG_I1=$(safeQuoteParam "${SERVER_AWG_I1}")
 EOF
 	umask "${OLD_UMASK}"
 }
@@ -1149,6 +1150,7 @@ function installQuestions() {
 		SERVER_AWG_H2="${RANDOM_AWG_H2_MIN}-${RANDOM_AWG_H2_MAX}"
 		SERVER_AWG_H3="${RANDOM_AWG_H3_MIN}-${RANDOM_AWG_H3_MAX}"
 		SERVER_AWG_H4="${RANDOM_AWG_H4_MIN}-${RANDOM_AWG_H4_MAX}"
+		SERVER_AWG_I1='<r 2><b 0x8580000100010000000004796162730679616e6465780272750000010001c00c000100010000026d000457fa27d1>'
 
 		return
 	fi
@@ -1285,6 +1287,7 @@ function installQuestions() {
 	echo -e "\n${GREEN}H1-H4 Ranged Headers (ranges must not overlap):${NC}"
 	generateH1AndH2AndH3AndH4Ranges
 	readH1AndH2AndH3AndH4Ranges
+	SERVER_AWG_I1='<r 2><b 0x8580000100010000000004796162730679616e6465780272750000010001c00c000100010000026d000457fa27d1>'
 
 	echo ""
 	echo "Okay, that was all I needed. We are ready to setup your AmneziaWG server now."
@@ -1578,7 +1581,7 @@ function installAmneziaWG() {
 
 	# Add server interface
 	echo "[Interface]
-Address = ${SERVER_AWG_IPV4}/24,${SERVER_AWG_IPV6}/64
+Address = ${SERVER_AWG_IPV4}/24
 ListenPort = ${SERVER_PORT}
 PrivateKey = ${SERVER_PRIV_KEY}
 Jc = ${SERVER_AWG_JC}
@@ -1591,7 +1594,8 @@ S4 = ${SERVER_AWG_S4}
 H1 = ${SERVER_AWG_H1}
 H2 = ${SERVER_AWG_H2}
 H3 = ${SERVER_AWG_H3}
-H4 = ${SERVER_AWG_H4}" >"${SERVER_AWG_CONF}"
+H4 = ${SERVER_AWG_H4}
+I1 = ${SERVER_AWG_I1}" >"${SERVER_AWG_CONF}"
 	chmod 600 "${SERVER_AWG_CONF}"
 
 	# Restore default umask before creating system files and running services
@@ -1911,7 +1915,7 @@ function newClient() {
 	# Create client file and add the server as a peer
 	echo "[Interface]
 PrivateKey = ${CLIENT_PRIV_KEY}
-Address = ${CLIENT_AWG_IPV4}/32,${CLIENT_AWG_IPV6_DISPLAY}/128
+Address = ${CLIENT_AWG_IPV4}/32
 DNS = ${CLIENT_DNS}
 Jc = ${SERVER_AWG_JC}
 Jmin = ${SERVER_AWG_JMIN}
@@ -1924,6 +1928,7 @@ H1 = ${SERVER_AWG_H1}
 H2 = ${SERVER_AWG_H2}
 H3 = ${SERVER_AWG_H3}
 H4 = ${SERVER_AWG_H4}
+I1 = ${SERVER_AWG_I1}
 
 [Peer]
 PublicKey = ${SERVER_PUB_KEY}
@@ -2319,6 +2324,7 @@ H1 = ${SERVER_AWG_H1}
 H2 = ${SERVER_AWG_H2}
 H3 = ${SERVER_AWG_H3}
 H4 = ${SERVER_AWG_H4}
+I1 = ${SERVER_AWG_I1}
 
 [Peer]
 PublicKey = ${SERVER_PUB_KEY}
@@ -2557,6 +2563,7 @@ function validateParamsFile() {
 		echo -e "${ORANGE}The file may be corrupted or contain a syntax error. Fix or regenerate it and rerun the installer.${NC}" >&2
 		return 1
 	fi
+	[[ -z "${SERVER_AWG_I1}" ]] && SERVER_AWG_I1='<r 2><b 0x8580000100010000000004796162730679616e6465780272750000010001c00c000100010000026d000457fa27d1>'
 	SERVER_AWG_CONF="${AMNEZIAWG_DIR}/${SERVER_AWG_NIC}.conf"
 
 	# Verify server config file exists before attempting migration
@@ -3249,7 +3256,7 @@ function nonInteractiveAddClient() {
 
 	echo "[Interface]
 PrivateKey = ${CLIENT_PRIV_KEY}
-Address = ${CLIENT_AWG_IPV4}/32,${CLIENT_AWG_IPV6_DISPLAY}/128
+Address = ${CLIENT_AWG_IPV4}/32
 DNS = ${CLIENT_DNS}
 Jc = ${SERVER_AWG_JC}
 Jmin = ${SERVER_AWG_JMIN}
@@ -3262,6 +3269,7 @@ H1 = ${SERVER_AWG_H1}
 H2 = ${SERVER_AWG_H2}
 H3 = ${SERVER_AWG_H3}
 H4 = ${SERVER_AWG_H4}
+I1 = ${SERVER_AWG_I1}
 
 [Peer]
 PublicKey = ${SERVER_PUB_KEY}
